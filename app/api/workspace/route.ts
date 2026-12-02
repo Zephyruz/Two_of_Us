@@ -2,7 +2,7 @@ import { and, desc, eq, gte } from "drizzle-orm";
 import { env } from "cloudflare:workers";
 import { getChatGPTUser } from "../../chatgpt-auth";
 import { getDb } from "../../../db";
-import { habitChecks, habits, ideas, memories, memoryPhotos, profiles, workspaceSettings } from "../../../db/schema";
+import { anniversaries, habitChecks, habits, ideas, memories, memoryPhotos, profiles, workspaceSettings } from "../../../db/schema";
 
 const categories = new Set(["eat", "buy", "go", "cook", "watch", "other"]);
 const statuses = new Set(["idea", "planned", "done"]);
@@ -43,16 +43,17 @@ export async function GET() {
   const db = getDb();
   const since = new Date();
   since.setDate(since.getDate() - 45);
-  const [people, ideaRows, habitRows, checkRows, memoryRows, photoRows, settingsRows] = await Promise.all([
+  const [people, ideaRows, habitRows, checkRows, memoryRows, photoRows, anniversaryRows, settingsRows] = await Promise.all([
     db.select().from(profiles),
     db.select().from(ideas).orderBy(desc(ideas.createdAt)),
     db.select().from(habits).orderBy(desc(habits.createdAt)),
     db.select().from(habitChecks).where(gte(habitChecks.day, since.toISOString().slice(0, 10))),
     db.select().from(memories).orderBy(desc(memories.memoryDate), desc(memories.createdAt)),
     db.select({ id: memoryPhotos.id, memoryId: memoryPhotos.memoryId, fileName: memoryPhotos.fileName, contentType: memoryPhotos.contentType, uploadedBy: memoryPhotos.uploadedBy, createdAt: memoryPhotos.createdAt }).from(memoryPhotos).orderBy(memoryPhotos.createdAt),
+    db.select().from(anniversaries).orderBy(anniversaries.eventDate),
     db.select().from(workspaceSettings).where(eq(workspaceSettings.id, 1)).limit(1),
   ]);
-  return Response.json({ currentUserId: user.userId, people, ideas: ideaRows, habits: habitRows, checks: checkRows, memories: memoryRows, memoryPhotos: photoRows, pendingPartnerName: settingsRows[0]?.pendingPartnerName || "" });
+  return Response.json({ currentUserId: user.userId, people, ideas: ideaRows, habits: habitRows, checks: checkRows, memories: memoryRows, memoryPhotos: photoRows, anniversaries: anniversaryRows, pendingPartnerName: settingsRows[0]?.pendingPartnerName || "" });
 }
 
 export async function POST(request: Request) {
@@ -126,6 +127,30 @@ export async function POST(request: Request) {
     return Response.json({ memory }, { status: 201 });
   }
 
+  if (action === "createAnniversary" || action === "updateAnniversary") {
+    const title = clean(payload.title);
+    const eventDate = clean(payload.eventDate, 10);
+    if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || Number.isNaN(new Date(`${eventDate}T12:00:00`).getTime())) {
+      return Response.json({ error: "请填写标题和日期" }, { status: 400 });
+    }
+    const values = {
+      title,
+      note: clean(payload.note, 800),
+      eventDate,
+      repeatsYearly: payload.repeatsYearly !== false,
+      updatedAt: new Date().toISOString(),
+    };
+    if (action === "createAnniversary") {
+      const [anniversary] = await db.insert(anniversaries).values({ ...values, createdBy: user.userId }).returning();
+      return Response.json({ anniversary }, { status: 201 });
+    }
+    const id = Number(payload.id);
+    if (!Number.isInteger(id)) return Response.json({ error: "无效纪念日" }, { status: 400 });
+    const [anniversary] = await db.update(anniversaries).set(values).where(eq(anniversaries.id, id)).returning();
+    if (!anniversary) return Response.json({ error: "纪念日不存在" }, { status: 404 });
+    return Response.json({ anniversary });
+  }
+
   if (action === "updateNames") {
     const myName = clean(payload.myName, 30);
     const partnerName = clean(payload.partnerName, 30);
@@ -164,6 +189,13 @@ export async function POST(request: Request) {
     const photos = await db.select().from(memoryPhotos).where(eq(memoryPhotos.memoryId, id));
     if (env.BUCKET && photos.length) await Promise.all(photos.map((photo) => env.BUCKET!.delete(photo.objectKey)));
     await db.delete(memories).where(eq(memories.id, id));
+    return Response.json({ deleted: true });
+  }
+
+  if (action === "deleteAnniversary") {
+    const id = Number(payload.id);
+    if (!Number.isInteger(id)) return Response.json({ error: "无效纪念日" }, { status: 400 });
+    await db.delete(anniversaries).where(eq(anniversaries.id, id));
     return Response.json({ deleted: true });
   }
 

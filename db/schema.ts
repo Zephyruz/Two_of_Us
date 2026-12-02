@@ -66,3 +66,14 @@ export const memoryPhotos = sqliteTable("memory_photos", {
   uploadedBy: text("uploaded_by").notNull(),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 });
+
+export const anniversaries = sqliteTable("anniversaries", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  title: text("title").notNull(),
+  note: text("note").notNull().default(""),
+  eventDate: text("event_date").notNull(),
+  repeatsYearly: integer("repeats_yearly", { mode: "boolean" }).notNull().default(true),
+  createdBy: text("created_by").notNull(),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+});
